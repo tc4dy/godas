@@ -1,0 +1,1 @@
+for banner and logo
