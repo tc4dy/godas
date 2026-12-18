@@ -1,8 +1,10 @@
 package io_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tc4dy/godas/io"
@@ -11,14 +13,18 @@ import (
 func BenchmarkReadCSV(b *testing.B) {
 	tmp := b.TempDir()
 	path := filepath.Join(tmp, "bench.csv")
-	f, _ := os.Create(path)
-	defer f.Close()
-	for i := 0; i < 1000000; i++ {
-		f.WriteString("col1,col2\n")
+	var sb strings.Builder
+	sb.WriteString("id,name,value,flag\n")
+	for i := 0; i < 100000; i++ {
+		sb.WriteString(fmt.Sprintf("%d,name%d,%.2f,true\n", i, i, float64(i)*1.5))
 	}
-	f.Sync()
+	if err := os.WriteFile(path, []byte(sb.String()), 0644); err != nil {
+		b.Fatal(err)
+	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		io.ReadCSV(path)
+		if _, err := io.ReadCSV(path); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
