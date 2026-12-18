@@ -2,127 +2,119 @@ package io
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
-	"os"
-	"runtime"
-	"sync"
+	"io"
 
 	"github.com/tc4dy/godas/dataframe"
-	"github.com/tc4dy/godas/series"
 )
 
-type NDJSONReadOptions struct {
-	Workers int
-}
-
 func defaultNDJSONReadOptions() NDJSONReadOptions {
-	return NDJSONReadOptions{
-		Workers: runtime.NumCPU(),
-	}
-}
-
-type NDJSONOption func(*NDJSONReadOptions)
-
-func WithNDJSONWorkers(n int) NDJSONOption {
-	return func(o *NDJSONReadOptions) { o.Workers = n }
+	return *defaultReadOptions()
 }
 
 func ReadNDJSON(path string, opts ...NDJSONOption) (*dataframe.DataFrame, error) {
-	options := defaultNDJSONReadOptions()
-	for _, o := range opts {
-		o(&options)
-	}
-
-	f, err := os.Open(path)
+	options, err := parseReadOptions(opts)
 	if err != nil {
-		return nil, fmt.Errorf("godas: cannot open %q: %w", path, err)
+		return nil, err
 	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 1024*1024), 1024*1024*10)
-
+	rc, err := openDecoded(path)
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	scanner := bufio.NewScanner(bufio.NewReaderSize(rc, 1<<20))
+	scanner.Buffer(make([]byte, 1024*1024), 64*1024*1024)
 	records := make([]map[string]any, 0)
+	lineNo := 0
 	for scanner.Scan() {
+		lineNo++
 		line := scanner.Bytes()
-		if len(line) == 0 {
+		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
 		var rec map[string]any
-		if err := json.Unmarshal(line, &rec); err != nil {
-			return nil, fmt.Errorf("godas: NDJSON parse error: %w", err)
+		dec := json.NewDecoder(bytes.NewReader(line))
+		dec.UseNumber()
+		if err := dec.Decode(&rec); err != nil {
+			return nil, fmt.Errorf("godas: NDJSON parse error in %q at line %d: %w", path, lineNo, err)
+		}
+		var extra any
+		if err := dec.Decode(&extra); err != io.EOF {
+			if err == nil {
+				return nil, fmt.Errorf("godas: NDJSON parse error in %q at line %d: unexpected trailing value", path, lineNo)
+			}
+			return nil, fmt.Errorf("godas: NDJSON parse error in %q at line %d: %w", path, lineNo, err)
 		}
 		records = append(records, rec)
 	}
-
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("godas: NDJSON scan error: %w", err)
+		return nil, fmt.Errorf("godas: NDJSON scan error in %q: %w", path, err)
 	}
-
 	if len(records) == 0 {
-		return dataframe.New()
+		empty, _ := dataframe.New()
+		return applyReadOptions(empty, options)
 	}
-
-	keys := make([]string, 0)
-	seen := make(map[string]struct{})
-	for _, rec := range records {
-		for k := range rec {
-			if _, ok := seen[k]; !ok {
-				keys = append(keys, k)
-				seen[k] = struct{}{}
-			}
-		}
+	df, err := buildJSONRecordsDF(records, options.Workers)
+	if err != nil {
+		return nil, fmt.Errorf("godas: NDJSON %q: %w", path, err)
 	}
-
-	n := len(records)
-	cols := make([]*series.Series, len(keys))
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, options.Workers)
-
-	for ki, k := range keys {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(ki int, k string) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			raw := make([]any, n)
-			for i, rec := range records {
-				raw[i] = rec[k]
-			}
-			cols[ki] = inferJSONSeries(k, raw)
-		}(ki, k)
+	if err := validateExpectedKeys(df.ColumnNames(), options.ExpectedColumns); err != nil {
+		return nil, err
 	}
-	wg.Wait()
-
-	return dataframe.New(cols...)
+	return applyReadOptions(df, options)
 }
 
 func WriteNDJSON(df *dataframe.DataFrame, path string) error {
-	f, err := os.Create(path)
-	if err != nil {
-		return fmt.Errorf("godas: cannot create %q: %w", path, err)
+	if df == nil {
+		return fmt.Errorf("godas: cannot write nil dataframe")
 	}
-	defer f.Close()
+	encWriter, err := createEncoded(path)
+	if err != nil {
+		return err
+	}
+	writeErr := writeNDJSONTo(df, encWriter)
+	closeErr := encWriter.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
+}
 
+func writeNDJSONTo(df *dataframe.DataFrame, w io.Writer) error {
+	writer := bufio.NewWriterSize(w, 1<<20)
+	enc := json.NewEncoder(writer)
 	names := df.ColumnNames()
 	n := df.NRows()
-	writer := bufio.NewWriterSize(f, 1<<20)
-	enc := json.NewEncoder(writer)
-
 	for i := 0; i < n; i++ {
 		rec := make(map[string]any, len(names))
 		for _, name := range names {
-			s := df.MustCol(name)
-			rec[name] = s.ValueAt(i)
+			rec[name] = df.MustCol(name).ValueAt(i)
 		}
 		if err := enc.Encode(rec); err != nil {
 			return fmt.Errorf("godas: NDJSON encode: %w", err)
 		}
 	}
-
 	if err := writer.Flush(); err != nil {
 		return fmt.Errorf("godas: NDJSON flush: %w", err)
 	}
 	return nil
+}
+
+func WriteNDJSONTo(df *dataframe.DataFrame, w io.Writer) error {
+	if w == nil {
+		return fmt.Errorf("godas: cannot write NDJSON to nil writer")
+	}
+	return writeNDJSONTo(df, w)
+}
+
+func WriteJSONTo(df *dataframe.DataFrame, w io.Writer) error {
+	if w == nil {
+		return fmt.Errorf("godas: cannot write JSON to nil writer")
+	}
+	if df == nil {
+		return fmt.Errorf("godas: cannot write nil dataframe")
+	}
+	return writeJSONTo(df, w)
 }
