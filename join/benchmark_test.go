@@ -9,12 +9,22 @@ import (
 )
 
 func BenchmarkJoinInner(b *testing.B) {
-	leftCol := series.NewInt64("id", make([]int64, 100000))
-	rightCol := series.NewInt64("id", make([]int64, 100000))
-	left, _ := dataframe.New(leftCol)
-	right, _ := dataframe.New(rightCol)
+	leftIDs := make([]int64, 10000)
+	rightIDs := make([]int64, 10000)
+	for i := range leftIDs {
+		leftIDs[i] = int64(i)
+		rightIDs[i] = int64(i + 5000)
+	}
+	left, _ := dataframe.New(series.NewInt64("id", leftIDs))
+	right, _ := dataframe.New(series.NewInt64("id", rightIDs))
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		join.Inner(left, right, "id")
+		out, err := join.Inner(left, right, "id")
+		if err != nil {
+			b.Fatal(err)
+		}
+		if out.NRows() != 5000 {
+			b.Fatalf("expected 5000 rows, got %d", out.NRows())
+		}
 	}
 }
