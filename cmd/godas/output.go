@@ -23,8 +23,14 @@ func printDataFrame(df *dataframe.DataFrame, format OutputFormat) error {
 		return fmt.Errorf("godas: dataframe is nil")
 	}
 	if df.NRows() == 0 {
-		fmt.Println("Empty dataframe")
-		return nil
+		if format == Table {
+			fmt.Println("Empty dataframe")
+			return nil
+		}
+		if format == JSON {
+			fmt.Println("[]")
+			return nil
+		}
 	}
 	switch format {
 	case Table:
@@ -42,11 +48,11 @@ func printTable(df *dataframe.DataFrame) error {
 	table := tablewriter.NewWriter(os.Stdout)
 	table.SetHeader(df.ColumnNames())
 	rows := df.NRows()
-	maxRows := rows
-	if maxRows > 50 {
-		maxRows = 50
+	rowLimit := rows
+	if rowLimit > 50 {
+		rowLimit = 50
 	}
-	for i := 0; i < maxRows; i++ {
+	for i := 0; i < rowLimit; i++ {
 		row := make([]string, df.NCols())
 		for j, col := range df.ColumnNames() {
 			s := df.MustCol(col)
