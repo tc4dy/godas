@@ -989,7 +989,7 @@ Here's roughly what each package's tests exercise:
 | `cmd/godas` | Expression/aggregation/SQL parsers, SQL execution, CLI commands, output formats, `.godasrc`, REPL, export/load |
 | `pool` | Float64, string, bool, and int64 buffer pools |
 
-There are fuzz targets for `io.ReadCSV`, `io.ReadJSON`, and `io.ReadNDJSON`. The seed corpus runs with the normal tests, and you can also fuzz a target directly:
+There are fuzz targets for `io.ReadCSV` and `io.ReadJSON`. The seed corpus runs with the normal tests, and you can also fuzz a target directly:
 
 ```bash
 go test ./io -run '^Fuzz' -v
@@ -1037,7 +1037,7 @@ this release is a big one, mostly shaped by actually using godas on messy files 
 - stats gained missing-value metrics, quantiles, covariance, distributions, outliers, rolling wrappers, ranks, and categorical summaries
 - dataframe transforms added `WithExpr(s)`, `Pivot`, `Melt`, `Explode`, `Winsorize`, `Discretize`, `DiscretizeQuantile`, sampling, casts, `FillNA`/`DropNA`, `Replace`, `Clip`, `Apply`/`Map`, and window/rank columns
 - added root error helpers (`GodasError`, `NewError`, `Wrap`, `WrapError`, `CodeOf`, `WithColumn`, `WithRow`, `LogError`) and a pile of CLI commands: `head`, `tail`, `describe`, `sample`, `sort`, `merge`, `diff`, `plot`, `sql`, `repl`, plus `--output` formats and `.godasrc`
-- tests got property checks, fuzz seeds for CSV/JSON/NDJSON readers, concurrency and race coverage, CLI parser and command tests, and real benchmarks
+- tests got property checks, fuzz seeds for CSV and JSON readers, concurrency and race coverage, CLI parser and command tests, and real benchmarks
 
 ---
 
