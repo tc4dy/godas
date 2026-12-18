@@ -16,6 +16,13 @@ var stringPool = sync.Pool{
 	},
 }
 
+var int64Pool = sync.Pool{
+	New: func() any {
+		s := make([]int64, 0, 1024)
+		return &s
+	},
+}
+
 var boolPool = sync.Pool{
 	New: func() any {
 		s := make([]bool, 0, 1024)
@@ -75,4 +82,22 @@ func PutBool(s []bool) {
 	}
 	s = s[:0]
 	boolPool.Put(&s)
+}
+
+func GetInt64(size int) []int64 {
+	p := int64Pool.Get().(*[]int64)
+	s := *p
+	if cap(s) < size {
+		s = make([]int64, 0, size)
+	}
+	s = s[:0]
+	return s
+}
+
+func PutInt64(s []int64) {
+	if s == nil {
+		return
+	}
+	s = s[:0]
+	int64Pool.Put(&s)
 }
